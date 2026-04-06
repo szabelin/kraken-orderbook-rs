@@ -1,0 +1,21 @@
+[package]
+name = "kraken-rest-ws"
+version = "0.1.0"
+edition = "2021"
+description = "Kraken BTC/USD WebSocket v2 L2 orderbook with pricing ladder"
+default-run = "kraken-rest-ws"
+
+[dependencies]
+actix-web = "4"
+tokio = { version = "1", features = ["full"] }
+kraken-async-rs = "0.14"
+rust_decimal = { version = "1", features = ["serde-str"] }
+tokio-tungstenite = { version = "0.28", features = ["native-tls"] }
+futures-util = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+thiserror = "2.0"
+chrono = { version = "0.4", features = ["serde"] }
+tracing-appender = "0.2"

@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Kraken BTC/USD — WebSocket L2 Ladder</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+
+        body {
+            font-family: 'Courier New', Consolas, monospace;
+            background: #0d1117;
+            color: #c9d1d9;
+            min-height: 100vh;
+            padding: 10px;
+            font-size: 12px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        .header {
+            text-align: center;
+            margin-bottom: 10px;
+            padding: 12px;
+            background: #161b22;
+            border-radius: 6px;
+            border: 1px solid #30363d;
+            width: 100%;
+            max-width: 520px;
+        }
+
+        .header h1 {
+            color: #7b5dd6;
+            font-size: 1.4em;
+            margin-bottom: 8px;
+        }
+
+        .status-bar {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            gap: 6px;
+            margin-top: 6px;
+            font-size: 0.85em;
+        }
+
+        .status-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            display: inline-block;
+        }
+
+        .status-dot.live { background: #3fb950; }
+        .status-dot.syncing { background: #f0c14b; animation: pulse 1s infinite; }
+        .status-dot.disconnected { background: #f85149; }
+
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.3; }
+        }
+
+        .mid-price {
+            margin-top: 10px;
+        }
+
+        .mid-price-label {
+            color: #8b949e;
+            font-size: 0.85em;
+        }
+
+        .mid-price-value {
+            font-size: 2.2em;
+            font-weight: bold;
+            color: #f0c14b;
+        }
+
+        .ladder {
+            width: 100%;
+            max-width: 520px;
+            margin-top: 10px;
+            background: #0d1117;
+            border: 1px solid #3fb95044;
+            border-radius: 4px;
+            overflow: hidden;
+        }
+
+        .ladder-header {
+            padding: 6px 10px;
+            background: #161b22;
+            border-bottom: 1px solid #30363d;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .ladder-name {
+            font-weight: bold;
+            text-transform: uppercase;
+            font-size: 0.95em;
+            color: #7b5dd6;
+        }
+
+        .ladder-badge {
+            font-size: 0.7em;
+            padding: 2px 6px;
+            border-radius: 3px;
+            font-weight: bold;
+            background: #3fb95022;
+            color: #3fb950;
+        }
+
+        .ladder-mid {
+            color: #8b949e;
+            font-size: 0.9em;
+        }
+
+        .ladder-mid span {
+            color: #f0c14b;
+            font-weight: bold;
+        }
+
+        .col-header {
+            display: flex;
+            padding: 4px 8px;
+            color: #6e7681;
+            font-size: 0.8em;
+            text-transform: uppercase;
+            background: #161b22;
+            border-bottom: 1px solid #21262d;
+        }
+
+        .col-header .col-bid-qty { width: 35%; text-align: left; }
+        .col-header .col-price   { width: 30%; text-align: center; }
+        .col-header .col-ask-qty { width: 35%; text-align: right; }
+
+        .level {
+            display: flex;
+            padding: 1px 8px;
+            font-size: 0.85em;
+            position: relative;
+        }
+
+        .level .col-bid-qty {
+            width: 35%;
+            text-align: left;
+            white-space: nowrap;
+            color: #3fb950;
+            z-index: 1;
+        }
+
+        .level .col-price {
+            width: 30%;
+            text-align: center;
+            white-space: nowrap;
+            color: #c9d1d9;
+            z-index: 1;
+        }
+
+        .level .col-ask-qty {
+            width: 35%;
+            text-align: right;
+            white-space: nowrap;
+            color: #f85149;
+            z-index: 1;
+        }
+
+        .depth-bar {
+            position: absolute;
+            top: 0; bottom: 0;
+            opacity: 0.15;
+        }
+
+        .depth-bar.bid { background: #3fb950; left: 0; }
+        .depth-bar.ask { background: #f85149; right: 0; }
+
+        .spread-row {
+            text-align: center;
+            padding: 4px;
+            background: #161b22;
+            color: #7b5dd6;
+            font-size: 0.85em;
+            font-weight: bold;
+            border-top: 1px solid #30363d;
+            border-bottom: 1px solid #30363d;
+        }
+
+        .error-panel {
+            text-align: center;
+            padding: 30px 20px;
+            color: #f85149;
+        }
+
+        .footer {
+            position: fixed;
+            bottom: 5px;
+            right: 10px;
+            font-size: 0.7em;
+            color: #6e7681;
+        }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h1>Kraken BTC/USD</h1>
+        <div class="status-bar">
+            <span class="status-dot syncing" id="ws-dot"></span>
+            <span>WebSocket L2: <strong id="ws-status">connecting...</strong></span>
+        </div>
+        <div class="mid-price" id="mid-price"></div>
+    </div>
+
+    <div class="ladder" id="ladder"></div>
+    <div class="footer" id="footer"></div>
+
+    <script>
+        const params = new URLSearchParams(window.location.search);
+        const DEPTH = parseInt(params.get('depth')) || 15;
+        const WS_INTERVAL = parseInt(params.get('interval')) || 100;
+        const STATUS_INTERVAL = 1000;
+
+        let wsData = null;
+
+        function fmtPrice(p) {
+            const n = parseFloat(p);
+            return n.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+        }
+
+        function fmtQty(q) {
+            return parseFloat(q).toFixed(6);
+        }
+
+        function render() {
+            if (!wsData || !wsData.bids || !wsData.asks) {
+                document.getElementById('ladder').innerHTML =
+                    `<div class="error-panel">${wsData ? wsData.error || 'No data' : 'Connecting...'}</div>`;
+                document.getElementById('mid-price').innerHTML = '';
+                return;
+            }
+
+            const ob = wsData;
+            const bestBid = parseFloat(ob.best_bid);
+            const bestAsk = parseFloat(ob.best_ask);
+            const midPrice = parseFloat(ob.mid_price);
+            const spread = bestAsk - bestBid;
+            const spreadBps = (spread / midPrice) * 10000;
+
+            document.getElementById('mid-price').innerHTML = `
+                <div class="mid-price-label">Mid Price</div>
+                <div class="mid-price-value">$${fmtPrice(ob.mid_price)}</div>
+            `;
+
+            const askPrices = ob.asks.map(l => ({ price: parseFloat(l.price), qty: parseFloat(l.quantity) }));
+            const bidPrices = ob.bids.map(l => ({ price: parseFloat(l.price), qty: parseFloat(l.quantity) }));
+
+            // Max individual qty across both sides — bars are proportional to the displayed qty
+            const allQtys = [...bidPrices, ...askPrices].map(l => l.qty);
+            const maxQty = Math.max(...allQtys, 0.0001);
+
+            // Asks: display reversed (highest price at top)
+            const asksHtml = askPrices.slice().reverse().map(a => {
+                const barPct = (a.qty / maxQty) * 100;
+                return `<div class="level">
+                    <div class="depth-bar ask" style="width: ${barPct.toFixed(0)}%"></div>
+                    <span class="col-bid-qty"></span>
+                    <span class="col-price">${fmtPrice(a.price)}</span>
+                    <span class="col-ask-qty">${fmtQty(a.qty)}</span>
+                </div>`;
+            }).join('');
+
+            // Bids: best bid at top
+            const bidsHtml = bidPrices.map(b => {
+                const barPct = (b.qty / maxQty) * 100;
+                return `<div class="level">
+                    <div class="depth-bar bid" style="width: ${barPct.toFixed(0)}%"></div>
+                    <span class="col-bid-qty">${fmtQty(b.qty)}</span>
+                    <span class="col-price">${fmtPrice(b.price)}</span>
+                    <span class="col-ask-qty"></span>
+                </div>`;
+            }).join('');
+
+            document.getElementById('ladder').innerHTML = `
+                <div class="ladder-header">
+                    <span class="ladder-name">Kraken BTC/USD</span>
+                    <span class="ladder-badge">WEBSOCKET L2</span>
+                    <span class="ladder-mid">Mid: <span>$${fmtPrice(ob.mid_price)}</span></span>
+                </div>
+                <div class="col-header">
+                    <span class="col-bid-qty">BID QTY</span>
+                    <span class="col-price">PRICE</span>
+                    <span class="col-ask-qty">ASK QTY</span>
+                </div>
+                <div class="asks">${asksHtml}</div>
+                <div class="spread-row">Spread: $${spread.toFixed(1)} (${spreadBps.toFixed(1)} bps)</div>
+                <div class="bids">${bidsHtml}</div>
+            `;
+
+            document.getElementById('footer').textContent = new Date().toLocaleTimeString();
+        }
+
+        async function fetchWs() {
+            try {
+                const res = await fetch('/api/orderbook?depth=' + DEPTH);
+                if (res.ok) {
+                    wsData = await res.json();
+                } else {
+                    wsData = { error: 'WebSocket not ready' };
+                }
+            } catch (e) {
+                wsData = { error: e.message };
+            }
+            render();
+        }
+
+        async function fetchStatus() {
+            try {
+                const res = await fetch('/api/status');
+                if (res.ok) {
+                    const status = await res.json();
+                    document.getElementById('ws-status').textContent = status.state;
+                    document.getElementById('ws-dot').className = 'status-dot ' + status.state;
+                }
+            } catch (e) { /* ignore */ }
+        }
+
+        fetchWs();
+        fetchStatus();
+        setInterval(fetchWs, WS_INTERVAL);
+        setInterval(fetchStatus, STATUS_INTERVAL);
+    </script>
+</body>
+</html>
